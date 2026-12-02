@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f6f4f0">
+    <title>Bucket List | Homelab</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="site-header">
+        <a class="brand" href="/" aria-label="Homelab Bucket List">
+          <span class="brand-icon" aria-hidden="true">B</span>
+          <span>homelab <strong>bucket list</strong></span>
+        </a>
+        <div class="user-tools" id="user-tools" hidden>
+          <span class="user-name" id="user-name"></span>
+          <button class="button button-quiet" id="logout" type="button">Sign out</button>
+        </div>
+      </header>
+
+      <main>
+        <section class="login-panel panel" id="login-panel" hidden>
+          <p class="eyebrow">Make room for the memorable</p>
+          <h1>A life full of<br>things to do.</h1>
+          <p class="intro-copy">Sign in to add dreams, adventures, and places the household wants to experience together.</p>
+          <form id="login-form" class="login-form">
+            <label for="username">Username</label>
+            <input id="username" name="username" autocomplete="username" required>
+            <label for="password">Password</label>
+            <input id="password" name="password" type="password" autocomplete="current-password" required>
+            <p class="form-error" id="login-error" role="alert"></p>
+            <button class="button button-primary" type="submit">Sign in</button>
+          </form>
+          <p class="setup-help" id="setup-help" hidden>
+            No accounts yet. An administrator can create one with
+            <code>BUCKETLIST_USER_PASSWORD=&lt;secret&gt; npm run user -- add &lt;username&gt;</code>.
+          </p>
+        </section>
+
+        <section class="app-shell" id="app-shell" hidden>
+          <section class="intro">
+            <p class="eyebrow">Big plans, little steps</p>
+            <div class="intro-heading">
+              <div>
+                <h1>Our bucket list</h1>
+                <p class="intro-copy">Collect the experiences you want to make time for, and celebrate the ones you have.</p>
+              </div>
+              <button class="button button-primary" id="new-goal" type="button">+ Add a goal</button>
+            </div>
+          </section>
+
+          <section class="goal-form-panel panel" id="goal-form-panel" hidden>
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow" id="form-eyebrow">A new idea</p>
+                <h2 id="form-heading">Add a bucket-list goal</h2>
+              </div>
+              <button class="icon-button" id="close-form" type="button" aria-label="Close goal form">×</button>
+            </div>
+            <form id="goal-form">
+              <div class="form-grid">
+                <label class="wide-field">Goal
+                  <input id="goal-title" maxlength="140" placeholder="See the northern lights" required>
+                </label>
+                <label>Category
+                  <input id="goal-category" maxlength="60" list="category-suggestions" placeholder="Travel" required>
+                  <datalist id="category-suggestions"></datalist>
+                </label>
+                <label>Owner
+                  <select id="goal-owner" required></select>
+                </label>
+                <label>Status
+                  <select id="goal-status">
+                    <option value="todo">To Do</option>
+                    <option value="in_progress">In Progress</option>
+                    <option value="completed">Completed</option>
+                  </select>
+                </label>
+                <label>Target date <span class="optional">(optional)</span>
+                  <input id="goal-target-date" type="date">
+                </label>
+                <label id="completed-date-label" hidden>Completed on
+                  <input id="goal-completed-date" type="date">
+                </label>
+                <label class="wide-field">Description <span class="optional">(optional)</span>
+                  <textarea id="goal-description" maxlength="5000" rows="3" placeholder="Add a few details or why this matters."></textarea>
+                </label>
+                <label class="wide-field">Tags <span class="optional">(comma-separated)</span>
+                  <input id="goal-tags" maxlength="850" placeholder="family, outdoors, someday">
+                </label>
+              </div>
+
+              <section class="checklist-editor">
+                <div class="subheading">
+                  <div>
+                    <h3>Checklist</h3>
+                    <p class="form-hint">Break a big goal into smaller steps.</p>
+                  </div>
+                  <button class="button button-secondary" id="add-checklist-item" type="button">Add step</button>
+                </div>
+                <div class="checklist-edit-list" id="checklist-edit-list"></div>
+              </section>
+
+              <section class="photo-editor">
+                <div class="subheading">
+                  <div>
+                    <h3>Photo memories</h3>
+                    <p class="form-hint">JPEG, PNG, or WebP; up to 4 MB per photo and 10 photos per goal.</p>
+                  </div>
+                </div>
+                <div class="photo-manager" id="photo-manager" hidden></div>
+                <label class="photo-input-label">Add photos
+                  <input id="goal-photos" type="file" accept="image/jpeg,image/png,image/webp" multiple>
+                </label>
+              </section>
+
+              <p class="form-error" id="goal-error" role="alert"></p>
+              <div class="panel-actions">
+                <button class="button button-quiet" id="cancel-form" type="button">Cancel</button>
+                <button class="button button-primary" id="save-goal" type="submit">Save goal</button>
+              </div>
+            </form>
+          </section>
+
+          <section class="filter-panel" aria-label="Filter goals">
+            <label>Status
+              <select id="filter-status">
+                <option value="all">All statuses</option>
+                <option value="todo">To Do</option>
+                <option value="in_progress">In Progress</option>
+                <option value="completed">Completed</option>
+              </select>
+            </label>
+            <label>Category
+              <select id="filter-category">
+                <option value="all">All categories</option>
+              </select>
+            </label>
+            <label>Owner
+              <select id="filter-owner">
+                <option value="all">Everyone</option>
+                <option value="shared">Shared</option>
+              </select>
+            </label>
+            <p class="goal-count" id="goal-count" aria-live="polite"></p>
+          </section>
+
+          <p class="page-error" id="page-error" role="alert"></p>
+          <p class="page-status" id="page-status" role="status"></p>
+          <div class="goal-grid" id="goal-grid" aria-live="polite"></div>
+          <div class="empty-state" id="empty-state" hidden>
+            <span class="empty-mark" aria-hidden="true">✦</span>
+            <h2 id="empty-title">Something wonderful is waiting.</h2>
+            <p id="empty-copy">Add the first goal and start making plans together.</p>
+          </div>
+          <p class="privacy-note">This is a shared household list. Local accounts identify members; goal owners can be a member or Shared.</p>
+        </section>
+      </main>
+      <footer class="site-footer">Make memories, not just plans.</footer>
+    </div>
+  </body>
+</html>

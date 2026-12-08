@@ -17,7 +17,6 @@
         </a>
         <div class="user-tools" id="user-tools" hidden>
           <span class="user-name" id="user-name"></span>
-          <button class="button button-quiet" id="logout" type="button">Sign out</button>
         </div>
       </header>
 
@@ -25,19 +24,8 @@
         <section class="login-panel panel" id="login-panel" hidden>
           <p class="eyebrow">Make room for the memorable</p>
           <h1>A life full of<br>things to do.</h1>
-          <p class="intro-copy">Sign in to add dreams, adventures, and places the household wants to experience together.</p>
-          <form id="login-form" class="login-form">
-            <label for="username">Username</label>
-            <input id="username" name="username" autocomplete="username" required>
-            <label for="password">Password</label>
-            <input id="password" name="password" type="password" autocomplete="current-password" required>
-            <p class="form-error" id="login-error" role="alert"></p>
-            <button class="button button-primary" type="submit">Sign in</button>
-          </form>
-          <p class="setup-help" id="setup-help" hidden>
-            No accounts yet. An administrator can create one with
-            <code>BUCKETLIST_USER_PASSWORD=&lt;secret&gt; npm run user -- add &lt;username&gt;</code>.
-          </p>
+          <p class="intro-copy">One shared list for the household: dreams, adventures, and places to experience together, opened with each person's household certificate.</p>
+          <p class="form-error" id="login-error" role="alert"></p>
         </section>
 
         <section class="app-shell" id="app-shell" hidden>

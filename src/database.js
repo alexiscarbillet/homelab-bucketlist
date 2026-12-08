@@ -1,8 +1,6 @@
-import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { dirname, join, resolve } from "node:path";
-import { hashPassword, normalizeUsername, validatePassword } from "./passwords.js";
 
 export function defaultDatabasePath() {
   return process.env.DB_PATH || join(process.cwd(), "data", "bucketlist.sqlite");
@@ -27,16 +25,12 @@ export function createDatabase(dbPath = defaultDatabasePath()) {
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
       username TEXT NOT NULL COLLATE NOCASE UNIQUE,
-      password_hash TEXT NOT NULL,
+      password_hash TEXT NOT NULL DEFAULT '!certificate', -- unused since certificate sign-in
       created_at TEXT NOT NULL
     ) STRICT;
 
-    CREATE TABLE IF NOT EXISTS auth_sessions (
-      token_hash TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      created_at TEXT NOT NULL,
-      expires_at TEXT NOT NULL
-    ) STRICT;
+    -- Password sessions, replaced by certificate sign-in (src/identity.js).
+    DROP TABLE IF EXISTS auth_sessions;
 
     CREATE TABLE IF NOT EXISTS goals (
       id TEXT PRIMARY KEY,
@@ -82,8 +76,6 @@ export function createDatabase(dbPath = defaultDatabasePath()) {
       uploaded_at TEXT NOT NULL
     ) STRICT;
 
-    CREATE INDEX IF NOT EXISTS auth_sessions_expiry_idx
-      ON auth_sessions(expires_at);
     CREATE INDEX IF NOT EXISTS goals_status_category_owner_idx
       ON goals(status, category, owner_user_id, is_shared);
     CREATE INDEX IF NOT EXISTS goals_target_date_idx ON goals(target_date);
@@ -92,40 +84,4 @@ export function createDatabase(dbPath = defaultDatabasePath()) {
     CREATE INDEX IF NOT EXISTS goal_photos_order_idx ON goal_photos(goal_id, uploaded_at);
   `);
   return database;
-}
-
-export async function createLocalUser(database, usernameValue, password) {
-  const username = normalizeUsername(usernameValue);
-  if (!username) {
-    throw new Error("Usernames must be 3-32 letters, numbers, dots, underscores, or hyphens.");
-  }
-  validatePassword(password);
-  if (database.prepare("SELECT 1 FROM users WHERE username = ?").get(username)) {
-    throw new Error("That username already exists.");
-  }
-
-  const id = randomUUID();
-  const passwordHash = await hashPassword(password);
-  database.prepare(`
-    INSERT INTO users(id, username, password_hash, created_at)
-    VALUES (?, ?, ?, ?)
-  `).run(id, username, passwordHash, new Date().toISOString());
-  return { id, username };
-}
-
-export async function resetLocalPassword(database, usernameValue, password) {
-  const username = normalizeUsername(usernameValue);
-  if (!username) {
-    throw new Error("Provide a valid username.");
-  }
-  validatePassword(password);
-  const user = database.prepare("SELECT id FROM users WHERE username = ?").get(username);
-  if (!user) {
-    throw new Error("User not found.");
-  }
-
-  const passwordHash = await hashPassword(password);
-  database.prepare("UPDATE users SET password_hash = ? WHERE id = ?")
-    .run(passwordHash, user.id);
-  database.prepare("DELETE FROM auth_sessions WHERE user_id = ?").run(user.id);
 }

@@ -4,8 +4,9 @@ Shared household tracker for life goals, experiences, and travel destinations.
 
 ## Features
 
-- Separate local accounts identify household members; all authenticated
-  members can view and manage the shared list.
+- Household members sign in with their household client certificate (no
+  passwords). Everyone, admin or member, can view and manage the whole list:
+  the app has no admin-only feature.
 - Assign goals to a member or to Shared. Filter the list by owner, status, and
   category.
 - Record a description, tags, category, target date, and completion date.
@@ -13,7 +14,7 @@ Shared household tracker for life goals, experiences, and travel destinations.
 - Add and check off multi-step sub-checklists.
 - Attach up to 10 JPEG, PNG, or WebP photo memories per goal (4 MB each).
   Photos are stored separately from SQLite in the uploads directory and served
-  only to signed-in members.
+  only to household members.
 - SQLite persistence, health check, aggregate Prometheus metrics, structured
   JSON error logs, non-root container, and API tests.
 
@@ -21,35 +22,21 @@ Shared household tracker for life goals, experiences, and travel destinations.
 
 Requires Node.js 24 or newer. No package install is needed.
 
-Create a separate local account for each household member. Passwords must be
-12-256 characters; account creation and password resets are local CLI
-operations, not public signup routes.
+In the homelab, Traefik checks the household client certificate and passes its
+name (CN) and role (OU) to the app; `src/identity.js` (the same file in every
+homelab app) reads them only when `IDENTITY_REQUIRED=true`. A person becomes a
+household member (and can own goals) on their first visit. Locally, pretend to
+be someone instead:
 
 ```sh
-BUCKETLIST_USER_PASSWORD='use-a-unique-secret-of-your-own' npm run user -- add alex
-BUCKETLIST_USER_PASSWORD='use-a-different-secret-of-your-own' npm run user -- add spouse
-npm start
+DEV_IDENTITY=member:alice npm start
 ```
 
 Open [http://localhost:8080](http://localhost:8080). The default database is
 `./data/bucketlist.sqlite`; photos default to `./data/uploads`. Set `PORT`,
 `HOST`, `DB_PATH`, or `UPLOAD_DIR` to override the listener, database file, or
-photo directory. In production, the container sets `COOKIE_SECURE=true`, so
-the session cookie is only sent over HTTPS.
-
-Reset a password and revoke that user's active sessions with:
-
-```sh
-BUCKETLIST_USER_PASSWORD='new-unique-secret-of-your-own' npm run user -- password alex
-```
-
-For a container deployment, run the account command inside the app container
-so it uses the database mounted at `/data`:
-
-```sh
-BUCKETLIST_USER_PASSWORD='use-a-unique-secret-of-your-own' \
-  docker exec -e BUCKETLIST_USER_PASSWORD "$CONTAINER" node scripts/manage-user.js add alex
-```
+photo directory. With `METRICS_PORT` set, `/metrics` is served only on that
+port.
 
 Run the API tests with `npm test`.
 
@@ -57,10 +44,11 @@ Run the API tests with `npm test`.
 
 - `GET /healthz` checks service/database health. `GET /metrics` exposes
   aggregate goal/status/photo counts and database availability, size, WAL
-  size, and query duration. Metrics have no user or goal labels.
-- `POST /api/login`, `POST /api/logout`, and `GET /api/me` manage local
-  sessions. All goal, member, and photo APIs require authentication.
-- `GET /api/members` lists household accounts for owner assignment.
+  size, and query duration, plus `homelab_authz_denied_total`. Metrics have no
+  user or goal labels.
+- `GET /api/me` returns the person and role from the certificate. All goal,
+  member, and photo APIs answer 401 without a personal certificate.
+- `GET /api/members` lists the people who have visited, for owner assignment.
 - `GET/POST /api/goals`, `GET/PUT/DELETE /api/goals/:id` list and manage goals.
   The list supports `status`, `category`, and `owner` filters.
 - `POST /api/goals/:id/photos`, `GET/DELETE /api/photos/:id` manage private
@@ -71,8 +59,7 @@ The container runs as UID/GID `1000:1000`, listens on port `8080`, and stores
 the SQLite database and photo files under `/data`. Mount persistent storage at
 `/data`; back up both the database and `/data/uploads` together. Restrict
 access at the trusted network/Ingress layer and enforce the homelab's mTLS
-policy. Login failures are rate-limited per source IP in memory. Structured
-error logs omit goal content and user identifiers. SQLite and photo contents
+policy. Structured error logs omit goal content and user identifiers. SQLite and photo contents
 are not encrypted by the app; protect them with host encryption and encrypted
 backups.
 

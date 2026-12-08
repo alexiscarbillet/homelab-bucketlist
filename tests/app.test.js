@@ -4,44 +4,50 @@ import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { createApp } from "../src/app.js";
-import { createDatabase, createLocalUser, resetLocalPassword } from "../src/database.js";
+import { createApp, createMetricsServer } from "../src/app.js";
+import { identityFromRequest, resetAuthzMetrics } from "../src/identity.js";
 
-const PASSWORD = "correct horse battery staple";
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/nGQAAAAASUVORK5CYII=",
   "base64"
 );
 
-async function startApp(t, users = []) {
+// What Traefik's passTLSClientCert middleware sends for a personal certificate.
+const cert = (role, user) => encodeURIComponent(`Subject="OU=${role},CN=${user}"`);
+const as = (user, role = "member") => ({ "X-Forwarded-Tls-Client-Cert-Info": cert(role, user) });
+
+// fetch keeps connections alive; drop them so close() returns (and the database closes) at once.
+function closeServer(server) {
+  if (!server.listening) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+    server.closeAllConnections();
+  });
+}
+
+async function listen(server, t) {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => closeServer(server));
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+async function startApp(t, env = { IDENTITY_REQUIRED: "true" }) {
   const directory = await mkdtemp(join(tmpdir(), "homelab-bucketlist-test-"));
   const dbPath = join(directory, "bucketlist.sqlite");
   const uploadDir = join(directory, "uploads");
-  const database = createDatabase(dbPath);
-  for (const username of users) {
-    await createLocalUser(database, username, PASSWORD);
-  }
-  database.close();
-
   let currentTime = new Date("2026-01-01T12:00:00.000Z");
-  const server = createApp({
-    dbPath,
-    uploadDir,
-    clock: () => new Date(currentTime),
-    secureCookie: false
+  const server = createApp({ dbPath, uploadDir, env, clock: () => new Date(currentTime) });
+  // One hook, in order: hooks run in registration order, and Windows cannot delete an open database.
+  t.after(async () => {
+    await closeServer(server);
+    await rm(directory, { recursive: true, force: true });
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  const address = server.address();
-  t.after(async () => {
-    await new Promise((resolve, reject) => {
-      server.close((error) => error ? reject(error) : resolve());
-    });
-    await rm(directory, { recursive: true, force: true });
-  });
   return {
-    baseUrl: `http://127.0.0.1:${address.port}`,
-    dbPath,
+    server,
+    baseUrl: `http://127.0.0.1:${server.address().port}`,
     uploadDir,
     setTime(value) {
       currentTime = new Date(value);
@@ -49,14 +55,12 @@ async function startApp(t, users = []) {
   };
 }
 
-async function request(baseUrl, path, options = {}, cookie = null) {
+async function request(baseUrl, path, options = {}, identity = {}) {
   const headers = {
-    ...(options.body ? { "Content-Type": "application/json" } : {}),
+    ...(options.body && !Buffer.isBuffer(options.body) ? { "Content-Type": "application/json" } : {}),
+    ...identity,
     ...(options.headers ?? {})
   };
-  if (cookie) {
-    headers.Cookie = cookie;
-  }
   const response = await fetch(`${baseUrl}${path}`, { ...options, headers });
   const contentType = response.headers.get("content-type") ?? "";
   const body = contentType.includes("application/json")
@@ -65,25 +69,14 @@ async function request(baseUrl, path, options = {}, cookie = null) {
   return { response, body };
 }
 
-async function signIn(baseUrl, username) {
-  const result = await request(baseUrl, "/api/login", {
-    method: "POST",
-    body: JSON.stringify({ username, password: PASSWORD })
-  });
-  assert.equal(result.response.status, 200);
-  assert.match(result.response.headers.get("set-cookie"), /HttpOnly/);
-  assert.match(result.response.headers.get("set-cookie"), /SameSite=Lax/);
-  return result.response.headers.get("set-cookie").split(";")[0];
-}
-
-async function currentUser(baseUrl, cookie) {
-  const result = await request(baseUrl, "/api/me", {}, cookie);
+async function currentUser(baseUrl, identity) {
+  const result = await request(baseUrl, "/api/me", {}, identity);
   assert.equal(result.response.status, 200);
   return result.body.user;
 }
 
-async function createGoal(baseUrl, cookie, values = {}) {
-  const result = await request(baseUrl, "/api/goals", {
+async function createGoal(baseUrl, identity, values = {}) {
+  return request(baseUrl, "/api/goals", {
     method: "POST",
     body: JSON.stringify({
       title: "See the northern lights",
@@ -97,84 +90,142 @@ async function createGoal(baseUrl, cookie, values = {}) {
       ],
       ...values
     })
-  }, cookie);
-  return result;
+  }, identity);
 }
 
-test("serves the app while keeping goal APIs behind local sign-in", async (t) => {
+test("identity: parses Traefik's header, rejects devices and look-alikes", () => {
+  const env = { IDENTITY_REQUIRED: "true" };
+  const req = (value) => ({ headers: value === undefined ? {} : { "x-forwarded-tls-client-cert-info": value } });
+  assert.deepEqual(identityFromRequest(req(cert("admin", "alice")), env), { role: "admin", user: "alice" });
+  assert.equal(identityFromRequest(req(encodeURIComponent('Subject="CN=device1"')), env), null);
+  assert.equal(identityFromRequest(req(cert("root", "alice")), env), null);
+  assert.equal(identityFromRequest(req(undefined), { ...env, DEV_IDENTITY: "admin:alice" }), null);
+  assert.deepEqual(identityFromRequest(req(undefined), { DEV_IDENTITY: "member:bob" }),
+    { role: "member", user: "bob" });
+});
+
+test("serves the page to anyone but keeps goal APIs to personal certificates", async (t) => {
+  resetAuthzMetrics();
   const { baseUrl } = await startApp(t);
-  const setup = await request(baseUrl, "/api/setup");
   const page = await request(baseUrl, "/");
   const goals = await request(baseUrl, "/api/goals");
+  const device = await request(baseUrl, "/api/goals", {}, {
+    "X-Forwarded-Tls-Client-Cert-Info": encodeURIComponent('Subject="CN=device1"')
+  });
+  const me = await currentUser(baseUrl, as("alice", "admin"));
+  const metrics = await request(baseUrl, "/metrics");
 
-  assert.deepEqual(setup.body, { accountSetupRequired: true });
   assert.equal(page.response.status, 200);
   assert.match(page.body.toString(), /Our bucket list/);
   assert.equal(goals.response.status, 401);
+  assert.match(goals.body.error, /certificate/);
+  assert.equal(device.response.status, 401);
+  assert.equal(me.username, "alice");
+  assert.equal(me.role, "admin");
+  assert.match(metrics.body.toString(),
+    /homelab_authz_denied_total\{reason="unauthenticated",action="bucketlist\.api",user="",role=""\} 2/);
+});
+
+test("password sign-in is gone", async (t) => {
+  const { baseUrl } = await startApp(t);
+  for (const [method, path] of [["GET", "/api/setup"], ["POST", "/api/login"], ["POST", "/api/logout"]]) {
+    const result = await request(baseUrl, path, { method }, as("alice"));
+    assert.equal(result.response.status, 404, `${method} ${path}`);
+  }
+  const unknown = await request(baseUrl, "/nothing-here");
+  assert.equal(unknown.response.status, 404);
+});
+
+test("people join the household on their first visit", async (t) => {
+  const { baseUrl } = await startApp(t);
+  const before = await request(baseUrl, "/api/members", {}, as("alice", "admin"));
+  await currentUser(baseUrl, as("bob"));
+  const after = await request(baseUrl, "/api/members", {}, as("alice", "admin"));
+
+  assert.deepEqual(before.body.members.map((member) => member.username), ["alice"]);
+  assert.deepEqual(after.body.members.map((member) => member.username), ["alice", "bob"]);
+});
+
+test("a member has the same rights as the admin on every goal", async (t) => {
+  const { baseUrl } = await startApp(t);
+  const admin = as("alice", "admin");
+  const member = as("bob");
+  const shared = await createGoal(baseUrl, admin, { ownerId: "shared", tags: [], checklist: [] });
+  const edited = await request(baseUrl, `/api/goals/${shared.body.goal.id}`, {
+    method: "PUT",
+    body: JSON.stringify({ ...shared.body.goal, title: "See the aurora", status: "in_progress" })
+  }, member);
+  const photo = await request(baseUrl, `/api/goals/${shared.body.goal.id}/photos`, {
+    method: "POST",
+    headers: { "Content-Type": "image/png" },
+    body: PNG
+  }, member);
+  const removePhoto = await request(baseUrl, `/api/photos/${photo.body.photo.id}`, { method: "DELETE" }, member);
+  const removeGoal = await request(baseUrl, `/api/goals/${shared.body.goal.id}`, { method: "DELETE" }, member);
+  const left = await request(baseUrl, "/api/goals", {}, admin);
+
+  assert.equal(shared.response.status, 201);
+  assert.equal(shared.body.goal.creatorUsername, "alice");
+  assert.equal(edited.response.status, 200);
+  assert.equal(edited.body.goal.title, "See the aurora");
+  assert.equal(photo.response.status, 201);
+  assert.equal(removePhoto.response.status, 204);
+  assert.equal(removeGoal.response.status, 204);
+  assert.deepEqual(left.body.goals, []);
 });
 
 test("shares goals across members and filters by status, category, and owner", async (t) => {
-  const { baseUrl } = await startApp(t, ["alex", "spouse"]);
-  const alexCookie = await signIn(baseUrl, "alex");
-  const spouseCookie = await signIn(baseUrl, "spouse");
-  const alex = await currentUser(baseUrl, alexCookie);
-  const spouse = await currentUser(baseUrl, spouseCookie);
-  const ownGoal = await createGoal(baseUrl, alexCookie, {
-    ownerId: alex.id,
+  const { baseUrl } = await startApp(t);
+  const aliceId = as("alice", "admin");
+  const bobId = as("bob");
+  const alice = await currentUser(baseUrl, aliceId);
+  const bob = await currentUser(baseUrl, bobId);
+  const ownGoal = await createGoal(baseUrl, aliceId, {
+    ownerId: alice.id,
     targetDate: "2026-08-01"
   });
-  const spouseGoal = await createGoal(baseUrl, spouseCookie, {
+  const bobGoal = await createGoal(baseUrl, bobId, {
     title: "Learn to make pasta",
     category: "Learning",
-    ownerId: spouse.id
+    ownerId: bob.id
   });
-  const sharedGoal = await createGoal(baseUrl, alexCookie, {
+  const sharedGoal = await createGoal(baseUrl, aliceId, {
     title: "Take a family road trip",
     category: "Travel",
     ownerId: "shared",
     status: "in_progress",
     checklist: []
   });
-  const spouseView = await request(baseUrl, "/api/goals", {}, spouseCookie);
-  const filteredStatus = await request(
-    baseUrl,
-    "/api/goals?status=in_progress",
-    {},
-    spouseCookie
-  );
-  const filteredCategory = await request(
-    baseUrl,
-    "/api/goals?category=travel",
-    {},
-    alexCookie
-  );
+  const bobView = await request(baseUrl, "/api/goals", {}, bobId);
+  const filteredStatus = await request(baseUrl, "/api/goals?status=in_progress", {}, bobId);
+  const filteredCategory = await request(baseUrl, "/api/goals?category=travel", {}, aliceId);
   const filteredOwner = await request(
     baseUrl,
-    `/api/goals?owner=${encodeURIComponent(spouse.id)}`,
+    `/api/goals?owner=${encodeURIComponent(bob.id)}`,
     {},
-    alexCookie
+    aliceId
   );
-  const filteredShared = await request(baseUrl, "/api/goals?owner=shared", {}, alexCookie);
+  const filteredShared = await request(baseUrl, "/api/goals?owner=shared", {}, aliceId);
 
   assert.equal(ownGoal.response.status, 201);
-  assert.equal(spouseGoal.response.status, 201);
+  assert.equal(bobGoal.response.status, 201);
   assert.equal(sharedGoal.response.status, 201);
-  assert.equal(spouseView.body.goals.length, 3);
+  assert.equal(bobView.body.goals.length, 3);
   assert.deepEqual(filteredStatus.body.goals.map((goal) => goal.id), [sharedGoal.body.goal.id]);
   assert.deepEqual(
     filteredCategory.body.goals.map((goal) => goal.id).sort(),
     [ownGoal.body.goal.id, sharedGoal.body.goal.id].sort()
   );
-  assert.deepEqual(filteredOwner.body.goals.map((goal) => goal.id), [spouseGoal.body.goal.id]);
+  assert.deepEqual(filteredOwner.body.goals.map((goal) => goal.id), [bobGoal.body.goal.id]);
   assert.deepEqual(filteredShared.body.goals.map((goal) => goal.id), [sharedGoal.body.goal.id]);
-  assert.equal(ownGoal.body.goal.ownerName, "alex");
+  assert.equal(ownGoal.body.goal.ownerName, "alice");
 });
 
 test("validates goal fields, saves tags/checklists, and records completion dates", async (t) => {
-  const { baseUrl, setTime } = await startApp(t, ["alex"]);
-  const cookie = await signIn(baseUrl, "alex");
-  const member = await currentUser(baseUrl, cookie);
-  const goal = await createGoal(baseUrl, cookie, {
+  const { baseUrl, setTime } = await startApp(t);
+  const alice = as("alice");
+  const member = await currentUser(baseUrl, alice);
+  const goal = await createGoal(baseUrl, alice, {
     tags: ["family", " FAMILY ", "weekend"],
     checklist: [{ text: "Book a campsite", completed: false }]
   });
@@ -188,25 +239,25 @@ test("validates goal fields, saves tags/checklists, and records completion dates
       tags: ["family"],
       checklist: [{ text: "Book a campsite", completed: true }]
     })
-  }, cookie);
+  }, alice);
   setTime("2026-01-02T08:30:00.000Z");
-  const completeWithCurrentDate = await createGoal(baseUrl, cookie, {
+  const completeWithCurrentDate = await createGoal(baseUrl, alice, {
     title: "Visit the coast",
     status: "completed",
     completedDate: null,
     tags: [],
     checklist: []
   });
-  const invalidDate = await createGoal(baseUrl, cookie, { targetDate: "2026-02-30" });
-  const invalidOwner = await createGoal(baseUrl, cookie, { ownerId: "not-a-member" });
-  const invalidCompletion = await createGoal(baseUrl, cookie, {
+  const invalidDate = await createGoal(baseUrl, alice, { targetDate: "2026-02-30" });
+  const invalidOwner = await createGoal(baseUrl, alice, { ownerId: "not-a-member" });
+  const invalidCompletion = await createGoal(baseUrl, alice, {
     status: "todo",
     completedDate: "2026-02-01"
   });
-  const invalidChecklist = await createGoal(baseUrl, cookie, {
+  const invalidChecklist = await createGoal(baseUrl, alice, {
     checklist: [{ text: " ", completed: false }]
   });
-  const invalidDescription = await createGoal(baseUrl, cookie, { description: 123 });
+  const invalidDescription = await createGoal(baseUrl, alice, { description: 123 });
 
   assert.equal(goal.response.status, 201);
   assert.equal(goal.body.goal.ownerId, member.id);
@@ -225,37 +276,22 @@ test("validates goal fields, saves tags/checklists, and records completion dates
 });
 
 test("uploads, serves, deletes photos, and removes photo files with deleted goals", async (t) => {
-  const { baseUrl, uploadDir } = await startApp(t, ["alex", "spouse"]);
-  const alexCookie = await signIn(baseUrl, "alex");
-  const spouseCookie = await signIn(baseUrl, "spouse");
-  const goal = await createGoal(baseUrl, alexCookie, { tags: [], checklist: [] });
-  const badSignature = await request(baseUrl, `/api/goals/${goal.body.goal.id}/photos`, {
+  const { baseUrl, uploadDir } = await startApp(t);
+  const alice = as("alice");
+  const bob = as("bob");
+  const goal = await createGoal(baseUrl, alice, { tags: [], checklist: [] });
+  const upload = (body) => request(baseUrl, `/api/goals/${goal.body.goal.id}/photos`, {
     method: "POST",
     headers: { "Content-Type": "image/png" },
-    body: Buffer.from("not an image")
-  }, alexCookie);
-  const truncatedPng = await request(baseUrl, `/api/goals/${goal.body.goal.id}/photos`, {
-    method: "POST",
-    headers: { "Content-Type": "image/png" },
-    body: PNG.subarray(0, 8)
-  }, alexCookie);
-  const oversizedPhoto = await request(baseUrl, `/api/goals/${goal.body.goal.id}/photos`, {
-    method: "POST",
-    headers: { "Content-Type": "image/png" },
-    body: Buffer.alloc(4 * 1024 * 1024 + 1)
-  }, alexCookie);
-  const photo = await request(baseUrl, `/api/goals/${goal.body.goal.id}/photos`, {
-    method: "POST",
-    headers: { "Content-Type": "image/png" },
-    body: PNG
-  }, alexCookie);
+    body
+  }, alice);
+  const badSignature = await upload(Buffer.from("not an image"));
+  const truncatedPng = await upload(PNG.subarray(0, 8));
+  const oversizedPhoto = await upload(Buffer.alloc(4 * 1024 * 1024 + 1));
+  const photo = await upload(PNG);
   const additionalPhotos = [];
   for (let index = 0; index < 9; index += 1) {
-    const additionalPhoto = await request(baseUrl, `/api/goals/${goal.body.goal.id}/photos`, {
-      method: "POST",
-      headers: { "Content-Type": "image/png" },
-      body: PNG
-    }, alexCookie);
+    const additionalPhoto = await upload(PNG);
     assert.equal(additionalPhoto.response.status, 201);
     additionalPhotos.push(additionalPhoto.body.photo.id);
   }
@@ -263,37 +299,19 @@ test("uploads, serves, deletes photos, and removes photo files with deleted goal
     baseUrl,
     `/api/photos/${additionalPhotos[0]}`,
     { method: "DELETE" },
-    alexCookie
+    alice
   );
   const filesAfterPhotoDelete = await readdir(uploadDir);
-  const finalPhoto = await request(baseUrl, `/api/goals/${goal.body.goal.id}/photos`, {
-    method: "POST",
-    headers: { "Content-Type": "image/png" },
-    body: PNG
-  }, alexCookie);
-  const tooManyPhotos = await request(baseUrl, `/api/goals/${goal.body.goal.id}/photos`, {
-    method: "POST",
-    headers: { "Content-Type": "image/png" },
-    body: PNG
-  }, alexCookie);
-  const visibleToMember = await request(
-    baseUrl,
-    `/api/photos/${photo.body.photo.id}`,
-    {},
-    spouseCookie
-  );
-  const savedGoal = await request(baseUrl, `/api/goals/${goal.body.goal.id}`, {}, spouseCookie);
+  const finalPhoto = await upload(PNG);
+  const tooManyPhotos = await upload(PNG);
+  const visibleToMember = await request(baseUrl, `/api/photos/${photo.body.photo.id}`, {}, bob);
+  const savedGoal = await request(baseUrl, `/api/goals/${goal.body.goal.id}`, {}, bob);
   const filesBeforeDelete = await readdir(uploadDir);
   const deleteGoal = await request(baseUrl, `/api/goals/${goal.body.goal.id}`, {
     method: "DELETE"
-  }, alexCookie);
+  }, alice);
   const filesAfterDelete = await readdir(uploadDir);
-  const missingPhoto = await request(
-    baseUrl,
-    `/api/photos/${photo.body.photo.id}`,
-    {},
-    alexCookie
-  );
+  const missingPhoto = await request(baseUrl, `/api/photos/${photo.body.photo.id}`, {}, alice);
 
   assert.equal(badSignature.response.status, 400);
   assert.equal(truncatedPng.response.status, 400);
@@ -313,24 +331,26 @@ test("uploads, serves, deletes photos, and removes photo files with deleted goal
   assert.equal(missingPhoto.response.status, 404);
 });
 
-test("password reset revokes sessions and metrics omit member identities", async (t) => {
-  const { baseUrl, dbPath } = await startApp(t, ["alex"]);
-  const cookie = await signIn(baseUrl, "alex");
-  const database = createDatabase(dbPath);
-  await resetLocalPassword(database, "alex", "a-new-and-unique-secret");
-  database.close();
-
-  const oldSession = await request(baseUrl, "/api/me", {}, cookie);
+test("exposes health and aggregate metrics without member identities", async (t) => {
+  const { baseUrl } = await startApp(t);
+  await createGoal(baseUrl, as("alice"), { ownerId: "shared" });
   const health = await request(baseUrl, "/healthz");
   const metrics = await request(baseUrl, "/metrics");
-  const newPassword = await request(baseUrl, "/api/login", {
-    method: "POST",
-    body: JSON.stringify({ username: "alex", password: "a-new-and-unique-secret" })
-  });
 
-  assert.equal(oldSession.response.status, 401);
   assert.deepEqual(health.body, { status: "ok" });
   assert.match(metrics.body.toString(), /homelab_bucketlist_db_up 1/);
-  assert.doesNotMatch(metrics.body.toString(), /alex|spouse/);
-  assert.equal(newPassword.response.status, 200);
+  assert.doesNotMatch(metrics.body.toString(), /alice|bob/);
+});
+
+test("with METRICS_PORT, /metrics is only on the metrics server", async (t) => {
+  const { server, baseUrl } = await startApp(t, { IDENTITY_REQUIRED: "true", METRICS_PORT: "9464" });
+  const metricsUrl = await listen(createMetricsServer(server), t);
+  const onApp = await request(baseUrl, "/metrics");
+  const onMetrics = await request(metricsUrl, "/metrics");
+  const otherPath = await request(metricsUrl, "/api/me", {}, as("alice"));
+
+  assert.equal(onApp.response.status, 404);
+  assert.equal(onMetrics.response.status, 200);
+  assert.match(onMetrics.body.toString(), /homelab_bucketlist_db_up 1/);
+  assert.equal(otherPath.response.status, 404);
 });

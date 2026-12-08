@@ -1,7 +1,5 @@
 const loginPanel = document.querySelector("#login-panel");
-const loginForm = document.querySelector("#login-form");
 const loginError = document.querySelector("#login-error");
-const setupHelp = document.querySelector("#setup-help");
 const appShell = document.querySelector("#app-shell");
 const userTools = document.querySelector("#user-tools");
 const userName = document.querySelector("#user-name");
@@ -61,9 +59,8 @@ async function request(path, options = {}) {
   if (!response.ok) {
     const error = new Error(body?.error ?? `Request failed (${response.status}).`);
     error.status = response.status;
-    if (response.status === 401 && user && path !== "/api/login") {
-      showLogin(false);
-      loginError.textContent = "Your session expired. Please sign in again.";
+    if (response.status === 401) {
+      showLogin(error.message);
     }
     throw error;
   }
@@ -84,7 +81,8 @@ function formatDate(value) {
   return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" }).format(date);
 }
 
-function showLogin(showSetup) {
+// Sign-in is the household certificate (no passwords): a 401 means this browser did not send one.
+function showLogin(message) {
   user = null;
   members = [];
   goals = [];
@@ -93,8 +91,7 @@ function showLogin(showSetup) {
   userTools.hidden = true;
   userName.textContent = "";
   loginPanel.hidden = false;
-  setupHelp.hidden = !showSetup;
-  loginError.textContent = "";
+  loginError.textContent = message ?? "";
   goalGrid.replaceChildren();
 }
 
@@ -493,7 +490,6 @@ async function saveGoal(event) {
 }
 
 async function loadCurrentUser() {
-  const setup = await request("/api/setup");
   try {
     const response = await request("/api/me");
     user = response.user;
@@ -504,39 +500,11 @@ async function loadCurrentUser() {
     await loadData();
   } catch (error) {
     if (error.status === 401) {
-      showLogin(setup.accountSetupRequired);
       return;
     }
     throw error;
   }
 }
-
-loginForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  loginError.textContent = "";
-  const formData = new FormData(loginForm);
-  try {
-    await request("/api/login", {
-      method: "POST",
-      body: JSON.stringify({
-        username: formData.get("username"),
-        password: formData.get("password")
-      })
-    });
-    await loadCurrentUser();
-  } catch (error) {
-    loginError.textContent = error.message;
-  }
-});
-
-document.querySelector("#logout").addEventListener("click", async () => {
-  try {
-    await request("/api/logout", { method: "POST" });
-    showLogin(false);
-  } catch (error) {
-    pageError.textContent = error.message;
-  }
-});
 
 document.querySelector("#new-goal").addEventListener("click", openNewForm);
 document.querySelector("#close-form").addEventListener("click", () => {

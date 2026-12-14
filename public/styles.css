@@ -76,7 +76,7 @@ main { flex: 1; padding: 44px 0 64px; }
 .eyebrow {
   margin: 0 0 8px;
   color: light-dark(#91522d, #e8a681);
-  font-size: .72rem;
+  font-size: .75rem;
   font-weight: 800;
   letter-spacing: .13em;
   text-transform: uppercase;
@@ -206,7 +206,7 @@ code { overflow-wrap: anywhere; }
   border-radius: 13px;
   background: light-dark(rgba(255,255,255,.62), rgb(39 36 31 / 62%));
 }
-.filter-panel label { display: grid; gap: 6px; font-size: .74rem; }
+.filter-panel label { display: grid; gap: 6px; font-size: .75rem; }
 .filter-panel select { padding: 8px 10px; font-size: .8rem; }
 .goal-count { margin: 0; color: light-dark(#6b6359, #bab2a7); font-size: .78rem; white-space: nowrap; }
 .page-error, .form-error { min-height: 1.1em; margin: 8px 0 12px; color: light-dark(#a13d32, #fea89a); font-size: .82rem; }
@@ -223,19 +223,19 @@ code { overflow-wrap: anywhere; }
 .card-heading { align-items: flex-start; }
 .goal-title-block { min-width: 0; }
 .goal-title-block h2 { margin-bottom: 7px; font-size: 1.12rem; line-height: 1.3; overflow-wrap: anywhere; }
-.status-pill { flex-shrink: 0; padding: 5px 8px; border-radius: 20px; font-size: .67rem; font-weight: 800; }
+.status-pill { flex-shrink: 0; padding: 5px 8px; border-radius: 20px; font-size: .75rem; font-weight: 800; }
 .status-todo { background: light-dark(#f5eee4, #383024); color: light-dark(#825b35, #deb58f); }
 .status-in_progress { background: light-dark(#eaf0f3, #2b3337); color: light-dark(#4a6573, #abc7d6); }
 .status-completed { background: light-dark(#e9f2e9, #2a352b); color: light-dark(#39704b, #9ad1a9); }
-.goal-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 0 0 12px; color: light-dark(#6b6359, #bab2a7); font-size: .74rem; }
+.goal-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 0 0 12px; color: light-dark(#6b6359, #bab2a7); font-size: .75rem; }
 .goal-description { margin: 0 0 12px; color: light-dark(#5f5a51, #cbc5bb); font-size: .85rem; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 .tag-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 13px; }
-.tag-chip { padding: 4px 8px; border-radius: 20px; background: light-dark(#f7eee5, #3a2f25); color: light-dark(#805c3d, #deb898); font-size: .69rem; }
+.tag-chip { padding: 4px 8px; border-radius: 20px; background: light-dark(#f7eee5, #3a2f25); color: light-dark(#805c3d, #deb898); font-size: .75rem; }
 .goal-checklist { display: grid; gap: 6px; margin: 0; padding: 12px 0 0; border-top: 1px solid light-dark(#f0ece6, #47433d); list-style: none; }
 .goal-checklist label { display: flex; align-items: flex-start; gap: 8px; color: light-dark(#625e55, #c8c3ba); font-size: .78rem; font-weight: 500; line-height: 1.4; }
 .goal-checklist input { width: 16px; height: 16px; flex: 0 0 auto; margin: 1px 0 0; accent-color: #9c5e38; }
 .goal-checklist input:disabled { opacity: 1; }
-.checklist-progress { margin: 9px 0 0; color: light-dark(#6b6358, #bbb2a6); font-size: .72rem; }
+.checklist-progress { margin: 9px 0 0; color: light-dark(#6b6358, #bbb2a6); font-size: .75rem; }
 .goal-photos { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 13px; }
 .goal-photos a { display: block; width: 75px; height: 66px; overflow: hidden; border-radius: 8px; }
 .goal-photos img { width: 100%; height: 100%; object-fit: cover; }
@@ -250,7 +250,7 @@ code { overflow-wrap: anywhere; }
 .empty-state h2 { margin: 12px 0 7px; color: light-dark(#39352f, #e0dbd4); }
 .empty-state p { margin: 0; font-size: .85rem; }
 .empty-mark { color: light-dark(#8e542c, #e0a37c); font-size: 1.8rem; }
-.privacy-note { margin: 30px 0 0; color: light-dark(#6a6459, #b9b2a7); font-size: .74rem; line-height: 1.5; }
+.privacy-note { margin: 30px 0 0; color: light-dark(#6a6459, #b9b2a7); font-size: .75rem; line-height: 1.5; }
 .site-footer { padding: 20px 0 24px; border-top: 1px solid light-dark(#e6e1d8, #48433a); color: light-dark(#6a6459, #b9b2a7); font-size: .76rem; text-align: center; }
 
 @media (max-width: 760px) {
